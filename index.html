@@ -474,8 +474,7 @@ body:not(.risen) #view-sun .headline, body:not(.risen) #view-sun .hint, body:not
   var S = 520;
   var faceCanvas = document.getElementById("face");
   var fctx = faceCanvas.getContext("2d");
-  var currentSource = null;   // 원본 이미지/캔버스
-  var previewSource = null;
+  var currentSource = null;   // 사용자가 선택한 원본 이미지/캔버스
 
   function drawSampleFace() {
     var c = document.createElement("canvas"); c.width = c.height = 400;
@@ -579,10 +578,11 @@ body:not(.risen) #view-sun .headline, body:not(.risen) #view-sun .hint, body:not
 
   function lastGaugeReset() { gauge = 0; updateGauge(); }
 
-  function setupSun(who, asVisitor) {
+  function setupSun(who, asVisitor, displaySource) {
     mode = asVisitor ? "visitor" : "mine";
     if (!currentSource) currentSource = drawSampleFace();
-    renderFisheye(currentSource, faceCanvas);
+    // 방문자 미리보기는 화면에만 샘플 이미지를 표시하고, 원본 사진은 유지합니다.
+    renderFisheye(displaySource || currentSource, faceCanvas);
     syncFace();
 
     var sj = who.saju;
@@ -610,11 +610,9 @@ body:not(.risen) #view-sun .headline, body:not(.risen) #view-sun .hint, body:not
     actions.innerHTML = "";
     if (asVisitor) {
       actions.appendChild(makeBtn("나의 해 만들러 가기", "btn", function () {
-        if (previewSource) { currentSource = previewSource; previewSource = null; }
         document.body.classList.remove("risen"); resetSky(); show("make");
       }));
       if (me) actions.appendChild(makeBtn("돌아가기", "btn ghost", function () {
-        if (previewSource) { currentSource = previewSource; previewSource = null; }
         setupSun(me, false); riseAgain();
       }));
     } else {
@@ -872,9 +870,7 @@ body:not(.risen) #view-sun .headline, body:not(.risen) #view-sun .hint, body:not
   });
   document.getElementById("previewShare").addEventListener("click", function () {
     closeSheet();
-    previewSource = currentSource;
-    currentSource = drawSampleFace();
-    setupSun(me, true);
+    setupSun(me, true, drawSampleFace());
     riseAgain();
   });
 
