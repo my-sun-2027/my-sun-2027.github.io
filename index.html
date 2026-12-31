@@ -345,7 +345,7 @@ body:not(.risen) #view-sun .headline, body:not(.risen) #view-sun .hint, body:not
         </div>
 
         <button type="button" class="btn" id="go" disabled>나의 해 띄우기</button>
-        <p class="fine">해를 만들 때 사진은 이 기기에서 처리돼요. 공유 이미지를 보내면 선택한 앱에 사진이 전달돼요. 재미로 보는 사주예요.</p>
+        <p class="fine">사진은 이 기기에서 처리돼요. 공유 링크에는 축소한 얼굴 사진이 포함되므로 링크를 받은 사람도 볼 수 있어요. 재미로 보는 사주예요.</p>
       </div>
     </div>
   </section>
@@ -475,6 +475,7 @@ body:not(.risen) #view-sun .headline, body:not(.risen) #view-sun .hint, body:not
   var faceCanvas = document.getElementById("face");
   var fctx = faceCanvas.getContext("2d");
   var currentSource = null;   // 사용자가 선택한 원본 이미지/캔버스
+  var currentIsSample = true;
 
   function drawSampleFace() {
     var c = document.createElement("canvas"); c.width = c.height = 400;
@@ -552,8 +553,9 @@ body:not(.risen) #view-sun .headline, body:not(.risen) #view-sun .hint, body:not
   nameEl.addEventListener("input", validate);
   birthEl.addEventListener("input", validate);
 
-  function setPreview(source) {
+  function setPreview(source, isSample) {
     currentSource = source;
+    currentIsSample = !!isSample;
     preview.innerHTML = "";
     var c = document.createElement("canvas"); c.width = c.height = S;
     renderFisheye(source, c);
@@ -570,10 +572,11 @@ body:not(.risen) #view-sun .headline, body:not(.risen) #view-sun .hint, body:not
     };
     reader.readAsDataURL(f);
   });
-  document.getElementById("sample").addEventListener("click", function () { setPreview(drawSampleFace()); });
+  document.getElementById("sample").addEventListener("click", function () { setPreview(drawSampleFace(), true); });
 
   /* ========== 내 해 띄우기 ========== */
   var me = null;       // { name, saju }
+  var mySource = null, myIsSample = true;
   var mode = "mine";   // mine | visitor
 
   function lastGaugeReset() { gauge = 0; updateGauge(); }
@@ -610,9 +613,17 @@ body:not(.risen) #view-sun .headline, body:not(.risen) #view-sun .hint, body:not
     actions.innerHTML = "";
     if (asVisitor) {
       actions.appendChild(makeBtn("나의 해 만들러 가기", "btn", function () {
+        if (me) {
+          currentSource = mySource; currentIsSample = myIsSample;
+        } else {
+          currentSource = null; currentIsSample = true;
+          document.getElementById("file").value = "";
+          preview.innerHTML = '<span class="ph">얼굴<br>붙이는 곳</span>';
+        }
         document.body.classList.remove("risen"); resetSky(); show("make");
       }));
       if (me) actions.appendChild(makeBtn("돌아가기", "btn ghost", function () {
+        currentSource = mySource; currentIsSample = myIsSample;
         setupSun(me, false); riseAgain();
       }));
     } else {
@@ -639,6 +650,7 @@ body:not(.risen) #view-sun .headline, body:not(.risen) #view-sun .hint, body:not
     var name = nameEl.value.trim();
     me = { name: name, saju: readSaju(name, birthEl.value) };
     setupSun(me, false);
+    mySource = currentSource; myIsSample = currentIsSample;
     riseAgain();
   });
 
@@ -813,10 +825,34 @@ body:not(.risen) #view-sun .headline, body:not(.risen) #view-sun .hint, body:not
   var sheetBack = document.getElementById("sheetBack"), linkInput = document.getElementById("shareLink");
   var instagramOpen = document.getElementById("instagramOpen"), instagramStatus = document.getElementById("instagramStatus");
   var kakaoShare = document.getElementById("kakaoShare"), kakaoStatus = document.getElementById("kakaoStatus");
+  var MAX_SHARED_PHOTO = 12000;
+  // 공유 링크에는 원본 대신 얼굴 영역을 축소한 JPEG를 넣습니다.
+  function encodeSharedPhoto(source) {
+    var sw = source.naturalWidth || source.width, sh = source.naturalHeight || source.height;
+    if (!sw || !sh) throw new Error("Image is not ready");
+    var side = Math.min(sw, sh), canvas = document.createElement("canvas");
+    var sizes = [192, 160, 128, 96];
+    for (var i = 0; i < sizes.length; i++) {
+      canvas.width = canvas.height = sizes[i];
+      var ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(source, (sw - side) / 2, (sh - side) / 2 - (sh > sw ? side * 0.08 : 0),
+        side, side, 0, 0, canvas.width, canvas.height);
+      var data = canvas.toDataURL("image/jpeg", 0.65);
+      if (data.indexOf("data:image/jpeg;base64,") !== 0) throw new Error("JPEG unavailable");
+      var encoded = data.split(",")[1].replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      if (encoded.length <= MAX_SHARED_PHOTO) return encoded;
+    }
+    throw new Error("Image is too large");
+  }
   function shareUrl(who) {
     var p = new URLSearchParams();
     p.set("v", "1"); p.set("n", who.name); p.set("p", who.saju.pillar);
     p.set("e", who.saju.element); p.set("q", String(who.saju.number));
+    if (currentSource && !currentIsSample) {
+      p.set("i", encodeSharedPhoto(currentSource));
+      p.set("v", "2");
+    }
     return location.href.split("#")[0] + "#share?" + p.toString();
   }
   function readSharedSun() {
@@ -825,9 +861,12 @@ body:not(.risen) #view-sun .headline, body:not(.risen) #view-sun .hint, body:not
       var p = new URLSearchParams(location.hash.slice(7));
       var name = p.get("n"), pillar = p.get("p"), element = p.get("e"), number = Number(p.get("q"));
       var info = LUCKS[element];
-      if (p.get("v") !== "1" || !name || name.length > 6 || !pillar || pillar.length > 12 ||
+      var version = p.get("v"), photo = p.get("i");
+      if ((version !== "1" && version !== "2") || !name || name.length > 6 || !pillar || pillar.length > 12 ||
           !info || info.numbers.indexOf(number) === -1) return null;
-      return { name: name, saju: { pillar: pillar, element: element, luck: info.luck,
+      if (version === "2" && (!photo || photo.length > MAX_SHARED_PHOTO ||
+          !/^_9j_[A-Za-z0-9_-]+$/.test(photo))) return null;
+      return { photo: version === "2" ? photo : null, name: name, saju: { pillar: pillar, element: element, luck: info.luck,
         color: info.color, line: info.line, number: number } };
     } catch (e) { return null; }
   }
@@ -836,7 +875,8 @@ body:not(.risen) #view-sun .headline, body:not(.risen) #view-sun .hint, body:not
     setTimeout(function () { t.classList.remove("show"); }, 1800);
   }
   function openSheet() {
-    linkInput.value = shareUrl(me);
+    try { linkInput.value = shareUrl(me); }
+    catch (e) { toast("사진을 공유 링크에 넣지 못했어요. 사진을 다시 골라 주세요."); return; }
     instagramOpen.setAttribute("aria-disabled", "true");
     instagramStatus.hidden = true;
     if (me) document.getElementById("sheetTitle").textContent = "내 " + me.saju.luck + " 나눠주기";
@@ -870,7 +910,7 @@ body:not(.risen) #view-sun .headline, body:not(.risen) #view-sun .hint, body:not
   });
   document.getElementById("previewShare").addEventListener("click", function () {
     closeSheet();
-    setupSun(me, true, drawSampleFace());
+    setupSun(me, true, currentSource);
     riseAgain();
   });
 
@@ -1116,12 +1156,36 @@ body:not(.risen) #view-sun .headline, body:not(.risen) #view-sun .hint, body:not
   Array.prototype.forEach.call(document.querySelectorAll(".torn"), tear);
 
   validate();
-  var sharedSun = readSharedSun();
-  if (sharedSun) {
-    currentSource = drawSampleFace();
-    setupSun(sharedSun, true);
-    riseAgain();
+  var sharedLoadId = 0;
+  function showSharedSun() {
+    var loadId = ++sharedLoadId, sharedSun = readSharedSun();
+    if (!sharedSun) {
+      if (location.hash.slice(0, 7) === "#share?") toast("공유 링크가 올바르지 않거나 일부가 잘렸어요.");
+      return;
+    }
+    function display(source, isSample) {
+      if (loadId !== sharedLoadId) return;
+      currentSource = source; currentIsSample = isSample;
+      setupSun(sharedSun, true);
+      riseAgain();
+    }
+    if (!sharedSun.photo) {
+      display(drawSampleFace(), true);
+      return;
+    }
+    var image = new Image();
+    image.onload = function () { display(image, false); };
+    image.onerror = function () {
+      if (loadId !== sharedLoadId) return;
+      display(drawSampleFace(), true);
+      toast("공유 사진을 불러오지 못해 샘플 얼굴을 표시해요.");
+    };
+    var base64 = sharedSun.photo.replace(/-/g, "+").replace(/_/g, "/");
+    while (base64.length % 4) base64 += "=";
+    image.src = "data:image/jpeg;base64," + base64;
   }
+  window.addEventListener("hashchange", showSharedSun);
+  showSharedSun();
 })();
 </script>
 </body>
