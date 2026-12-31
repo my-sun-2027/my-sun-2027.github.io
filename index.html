@@ -825,23 +825,33 @@ body:not(.risen) #view-sun .headline, body:not(.risen) #view-sun .hint, body:not
   var sheetBack = document.getElementById("sheetBack"), linkInput = document.getElementById("shareLink");
   var instagramOpen = document.getElementById("instagramOpen"), instagramStatus = document.getElementById("instagramStatus");
   var kakaoShare = document.getElementById("kakaoShare"), kakaoStatus = document.getElementById("kakaoStatus");
-  var MAX_SHARED_PHOTO = 12000;
-  // 공유 링크에는 원본 대신 얼굴 영역을 축소한 JPEG를 넣습니다.
-  function encodeSharedPhoto(source) {
+  var MAX_SHARED_PHOTO = 12000; // 기존 v2 링크 호환용
+  var MAX_SHARE_URL = 1800;
+  // 전체 URL 길이를 확인하며 얼굴 썸네일의 크기와 품질을 조절합니다.
+  function encodeSharedPhoto(source, makeUrl) {
     var sw = source.naturalWidth || source.width, sh = source.naturalHeight || source.height;
     if (!sw || !sh) throw new Error("Image is not ready");
     var side = Math.min(sw, sh), canvas = document.createElement("canvas");
-    var sizes = [192, 160, 128, 96];
+    var sizes = [40, 36, 32, 28, 24];
+    var qualities = [0.75, 0.55, 0.4, 0.25, 0.12];
     for (var i = 0; i < sizes.length; i++) {
       canvas.width = canvas.height = sizes[i];
       var ctx = canvas.getContext("2d");
       ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(source, (sw - side) / 2, (sh - side) / 2 - (sh > sw ? side * 0.08 : 0),
         side, side, 0, 0, canvas.width, canvas.height);
-      var data = canvas.toDataURL("image/jpeg", 0.65);
-      if (data.indexOf("data:image/jpeg;base64,") !== 0) throw new Error("JPEG unavailable");
-      var encoded = data.split(",")[1].replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-      if (encoded.length <= MAX_SHARED_PHOTO) return encoded;
+      for (var q = 0; q < qualities.length; q++) {
+        var data = canvas.toDataURL("image/webp", qualities[q]);
+        var format = "webp";
+        if (data.indexOf("data:image/webp;base64,") !== 0) {
+          data = canvas.toDataURL("image/jpeg", qualities[q]);
+          format = "jpeg";
+          if (data.indexOf("data:image/jpeg;base64,") !== 0) throw new Error("Image encoding unavailable");
+        }
+        var encoded = data.split(",")[1].replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+        var url = makeUrl(encoded, format);
+        if (url.length <= MAX_SHARE_URL) return url;
+      }
     }
     throw new Error("Image is too large");
   }
@@ -850,8 +860,11 @@ body:not(.risen) #view-sun .headline, body:not(.risen) #view-sun .hint, body:not
     p.set("v", "1"); p.set("n", who.name); p.set("p", who.saju.pillar);
     p.set("e", who.saju.element); p.set("q", String(who.saju.number));
     if (currentSource && !currentIsSample) {
-      p.set("i", encodeSharedPhoto(currentSource));
-      p.set("v", "2");
+      p.set("v", "3");
+      return encodeSharedPhoto(currentSource, function (photo, format) {
+        p.set("i", photo); p.set("f", format);
+        return location.href.split("#")[0] + "#share?" + p.toString();
+      });
     }
     return location.href.split("#")[0] + "#share?" + p.toString();
   }
@@ -862,11 +875,16 @@ body:not(.risen) #view-sun .headline, body:not(.risen) #view-sun .hint, body:not
       var name = p.get("n"), pillar = p.get("p"), element = p.get("e"), number = Number(p.get("q"));
       var info = LUCKS[element];
       var version = p.get("v"), photo = p.get("i");
-      if ((version !== "1" && version !== "2") || !name || name.length > 6 || !pillar || pillar.length > 12 ||
+      if ((version !== "1" && version !== "2" && version !== "3") || !name || name.length > 6 || !pillar || pillar.length > 12 ||
           !info || info.numbers.indexOf(number) === -1) return null;
-      if (version === "2" && (!photo || photo.length > MAX_SHARED_PHOTO ||
+      var format = version === "3" ? p.get("f") : "jpeg";
+      if (version !== "1" && (!photo || photo.length > MAX_SHARED_PHOTO ||
+          (format !== "jpeg" && format !== "webp") ||
+          (version === "3" && location.hash.length > MAX_SHARE_URL) ||
+          !/^[A-Za-z0-9_-]+$/.test(photo))) return null;
+      if (version === "2" && (!photo ||
           !/^_9j_[A-Za-z0-9_-]+$/.test(photo))) return null;
-      return { photo: version === "2" ? photo : null, name: name, saju: { pillar: pillar, element: element, luck: info.luck,
+      return { photo: version !== "1" ? photo : null, photoFormat: format, name: name, saju: { pillar: pillar, element: element, luck: info.luck,
         color: info.color, line: info.line, number: number } };
     } catch (e) { return null; }
   }
@@ -1182,7 +1200,7 @@ body:not(.risen) #view-sun .headline, body:not(.risen) #view-sun .hint, body:not
     };
     var base64 = sharedSun.photo.replace(/-/g, "+").replace(/_/g, "/");
     while (base64.length % 4) base64 += "=";
-    image.src = "data:image/jpeg;base64," + base64;
+    image.src = "data:image/" + sharedSun.photoFormat + ";base64," + base64;
   }
   window.addEventListener("hashchange", showSharedSun);
   showSharedSun();
